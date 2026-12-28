@@ -506,6 +506,14 @@ final class WoocommerceRestrictSwitchTest extends WP_UnitTestCase {
 		$this->assertSame( 0, $this->errors_with_in_the_cart( $this->plans->plan( false ) ) );
 	}
 
+	public function test_accepts_another_plan_when_the_current_one_is_unrestricted() {
+		$unrestricted = $this->plans->plan( false );
+		$this->plans->group( array( $unrestricted, $this->professional ) );
+		$this->subscribe_to( $unrestricted );
+
+		$this->assertSame( 0, $this->errors_with_in_the_cart( $this->professional ) );
+	}
+
 	public function test_accepts_any_plan_when_switching_is_disabled() {
 		update_option( 'woocommerce_subscriptions_allow_switching', 'no' );
 		$this->subscribe_to( $this->basic );
