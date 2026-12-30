@@ -89,6 +89,111 @@ function restrict_switch_validate_switch_target( $is_valid, $product_id, $quanti
     return false;
 }
 
+add_action( 'template_redirect', 'restrict_switch_start_switch_on_plan_page', 5 );
+
+/**
+ * A subscriber who opens another plan is changing plans, not buying a second one.
+ */
+function restrict_switch_start_switch_on_plan_page() {
+    // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+    if ( ! is_product() || isset( $_GET['switch-subscription'] ) ) {
+        return;
+    }
+    $url = restrict_switch_url_to_change_to( get_queried_object_id() );
+    if ( $url ) {
+        wp_safe_redirect( $url ) && exit;
+    }
+}
+
+add_action( 'template_redirect', 'restrict_switch_start_switch_on_checkout', 5 );
+
+/**
+ * A subscriber who chose the plan before logging in reaches the checkout with a new purchase.
+ */
+function restrict_switch_start_switch_on_checkout() {
+    if ( ! is_checkout() || is_wc_endpoint_url() ) {
+        return;
+    }
+    $cart_item = restrict_switch_second_plan_in_cart();
+    $url       = $cart_item ? restrict_switch_url_to_change_to( $cart_item['product_id'] ) : '';
+    if ( $url ) {
+        // The plan page does not accept a plan that is already in the cart.
+        WC()->cart->remove_cart_item( $cart_item['key'] );
+        wp_safe_redirect( add_query_arg( array_map( 'rawurlencode', $cart_item['variation'] ), $url ) ) && exit;
+    }
+}
+
+add_action( 'woocommerce_check_cart_items', 'restrict_switch_refuse_second_plan' );
+
+function restrict_switch_refuse_second_plan() {
+    if ( restrict_switch_second_plan_in_cart() ) {
+        wc_add_notice( __( 'You already have an active plan. To change it, open your subscription in your account.', 'woocommerce-restrict-switch' ), 'error' );
+    }
+}
+
+/**
+ * @return array<string, mixed>|null
+ */
+function restrict_switch_second_plan_in_cart(): ?array {
+    $continues_a_subscription = array_flip( array( 'subscription_switch', 'subscription_renewal', 'subscription_resubscribe', 'subscription_initial_payment' ) );
+    foreach ( WC()->cart->get_cart() as $cart_item ) {
+        if ( ! array_intersect_key( $cart_item, $continues_a_subscription ) && restrict_switch_active_plan_replaced_by( $cart_item['product_id'] ) ) {
+            return $cart_item;
+        }
+    }
+    return null;
+}
+
+function restrict_switch_url_to_change_to( int $product_id ): string {
+    $current = restrict_switch_active_plan_replaced_by( $product_id );
+    if (
+        ! $current
+        || ! in_array( $product_id, $current['plan']->get_upsell_ids(), true )
+        || ! WC_Subscriptions_Switcher::can_item_be_switched_by_user( $current['item'], $current['subscription'] )
+    ) {
+        return '';
+    }
+    return add_query_arg(
+        array(
+            'switch-subscription' => $current['subscription']->get_id(),
+            'item'                => $current['item']->get_id(),
+            '_wcsnonce'           => wp_create_nonce( 'wcs_switch_request' ),
+        ),
+        get_permalink( $product_id )
+    );
+}
+
+/**
+ * Active subscription of the current user to a restricted plan sold as an alternative to the product.
+ *
+ * @return array{subscription: WC_Subscription, item: WC_Order_Item_Product, plan: WC_Product}|null
+ */
+function restrict_switch_active_plan_replaced_by( int $product_id ): ?array {
+    if ( ! is_user_logged_in() || restrict_switch_allow_switching() === 'no' ) {
+        return null;
+    }
+    foreach ( wcs_get_users_subscriptions( get_current_user_id() ) as $subscription ) {
+        if ( ! $subscription->has_status( 'active' ) ) {
+            continue;
+        }
+        foreach ( $subscription->get_items() as $item ) {
+            $plan = $item instanceof WC_Order_Item_Product ? wc_get_product( $item->get_product_id() ) : false;
+            if ( ! $plan || $plan->get_id() === $product_id || get_post_meta( $plan->get_id(), 'restrict_herself_upsells_switch', true ) !== 'yes' ) {
+                continue;
+            }
+            $alternatives = array_merge( $plan->get_upsell_ids(), restrict_switch_get_grouped_products_containing_product( $plan->get_id() ) );
+            if ( in_array( $product_id, $alternatives, true ) ) {
+                return array(
+                    'subscription' => $subscription,
+                    'item'         => $item,
+                    'plan'         => $plan,
+                );
+            }
+        }
+    }
+    return null;
+}
+
 function restrict_switch_disallow_switch_to(): array {
     $restricted_plans = restrict_switch_restricted_plans();
     $grouped_with = [];
