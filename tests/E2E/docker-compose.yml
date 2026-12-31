@@ -2,7 +2,7 @@ name: restrict-switch-e2e
 
 services:
   mariadb:
-    image: mariadb:11
+    image: mariadb:13
     environment:
       MARIADB_ROOT_PASSWORD: root
       MARIADB_DATABASE: wordpress
@@ -12,7 +12,7 @@ services:
       retries: 20
 
   wordpress:
-    image: wordpress:7.1-php8.3-apache
+    image: wordpress:7.2-php8.3-apache
     depends_on:
       mariadb:
         condition: service_healthy
