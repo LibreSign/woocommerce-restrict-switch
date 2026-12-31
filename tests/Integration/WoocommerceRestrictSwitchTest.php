@@ -361,4 +361,163 @@ final class WoocommerceRestrictSwitchTest extends WP_UnitTestCase {
 
 		return $switches;
 	}
+
+	private function subscribe_with_an_order_to( $plan ) {
+		$subscription = $this->plans->subscribe( $this->customer, $this->plans->variation_of( $plan ) );
+		$subscription->set_parent_id( wc_create_order( array( 'customer_id' => $this->customer ) )->get_id() );
+		$subscription->save();
+		wp_set_current_user( $this->customer );
+
+		return $subscription;
+	}
+
+	private function location_after_opening( $url ) {
+		$opened    = null;
+		$intercept = static function ( $location ) use ( &$opened ) {
+			$opened = $location;
+
+			return false;
+		};
+		$this->go_to( $url );
+		add_filter( 'wp_redirect', $intercept );
+		restrict_switch_start_switch_on_plan_page();
+		restrict_switch_start_switch_on_checkout();
+		remove_filter( 'wp_redirect', $intercept );
+
+		return $opened;
+	}
+
+	public function test_a_subscriber_who_opens_an_upsell_starts_a_switch() {
+		$subscription = $this->subscribe_with_an_order_to( $this->basic );
+
+		$location = $this->location_after_opening( get_permalink( $this->enterprise->get_id() ) );
+
+		wp_parse_str( wp_parse_url( $location, PHP_URL_QUERY ), $query );
+		$this->assertStringStartsWith( get_permalink( $this->enterprise->get_id() ), $location );
+		$this->assertSame( (string) $subscription->get_id(), $query['switch-subscription'] );
+		$this->assertSame( (string) array_key_first( $subscription->get_items() ), $query['item'] );
+		$this->assertSame( 1, wp_verify_nonce( $query['_wcsnonce'], 'wcs_switch_request' ) );
+	}
+
+	public function test_a_visitor_opens_a_plan_without_a_switch() {
+		$this->assertNull( $this->location_after_opening( get_permalink( $this->enterprise->get_id() ) ) );
+	}
+
+	public function test_a_plan_outside_the_upsells_does_not_start_a_switch() {
+		$this->subscribe_with_an_order_to( $this->basic );
+
+		$this->assertNull( $this->location_after_opening( get_permalink( $this->professional->get_id() ) ) );
+	}
+
+	public function test_a_switch_already_started_is_left_alone() {
+		$this->subscribe_with_an_order_to( $this->basic );
+
+		$this->assertNull( $this->location_after_opening( add_query_arg( 'switch-subscription', '1', get_permalink( $this->enterprise->get_id() ) ) ) );
+	}
+
+	private function put_in_the_cart( $plan, $cart_item_data = array() ) {
+		wc_load_cart();
+		WC()->cart->empty_cart();
+		WC()->cart->add_to_cart( $plan->get_id(), 1, $this->plans->variation_of( $plan )->get_id(), array( 'attribute_term-length' => 'monthly' ), $cart_item_data );
+		wc_clear_notices();
+	}
+
+	private function errors_with_in_the_cart( $plan, $cart_item_data = array() ) {
+		$this->put_in_the_cart( $plan, $cart_item_data );
+
+		restrict_switch_refuse_second_plan();
+
+		return wc_notice_count( 'error' );
+	}
+
+	private function location_after_opening_the_checkout() {
+		add_filter( 'woocommerce_is_checkout', '__return_true' );
+
+		return $this->location_after_opening( home_url() );
+	}
+
+	public function test_a_subscriber_who_chose_an_upsell_before_logging_in_starts_a_switch_at_the_checkout() {
+		$subscription = $this->subscribe_with_an_order_to( $this->basic );
+		$this->put_in_the_cart( $this->enterprise );
+
+		$location = $this->location_after_opening_the_checkout();
+
+		$this->assertStringStartsWith( get_permalink( $this->enterprise->get_id() ), $location );
+		$this->assertStringContainsString( 'switch-subscription=' . $subscription->get_id(), $location );
+		$this->assertStringContainsString( 'attribute_term-length=monthly', $location );
+		$this->assertTrue( WC()->cart->is_empty() );
+	}
+
+	public function test_a_switch_goes_through_the_checkout() {
+		$this->subscribe_with_an_order_to( $this->basic );
+		$this->put_in_the_cart( $this->enterprise, array( 'subscription_switch' => array() ) );
+
+		$this->assertNull( $this->location_after_opening_the_checkout() );
+	}
+
+	/**
+	 * @dataProvider provide_other_plans
+	 */
+	public function test_refuses_a_second_plan( $plan ) {
+		$this->subscribe_to( $this->basic );
+
+		$this->assertSame( 1, $this->errors_with_in_the_cart( $this->$plan ) );
+	}
+
+	public static function provide_other_plans() {
+		yield 'an upsell'               => array( 'enterprise' );
+		yield 'a plan outside the upsells' => array( 'professional' );
+	}
+
+	/**
+	 * @dataProvider provide_purchases_that_continue_a_subscription
+	 */
+	public function test_accepts_a_purchase_that_continues_a_subscription( $key ) {
+		$this->subscribe_to( $this->basic );
+
+		$this->assertSame( 0, $this->errors_with_in_the_cart( $this->enterprise, array( $key => array() ) ) );
+	}
+
+	public static function provide_purchases_that_continue_a_subscription() {
+		yield 'a switch'          => array( 'subscription_switch' );
+		yield 'a renewal'         => array( 'subscription_renewal' );
+		yield 'a resubscribe'     => array( 'subscription_resubscribe' );
+		yield 'a pending payment' => array( 'subscription_initial_payment' );
+	}
+
+	/**
+	 * @dataProvider provide_statuses_that_free_the_customer_to_buy
+	 */
+	public function test_accepts_a_new_plan_when_the_old_one_is_no_longer_active( $status ) {
+		$this->plans->subscribe( $this->customer, $this->plans->variation_of( $this->basic ), $status );
+		wp_set_current_user( $this->customer );
+
+		$this->assertSame( 0, $this->errors_with_in_the_cart( $this->enterprise ) );
+	}
+
+	public static function provide_statuses_that_free_the_customer_to_buy() {
+		yield 'cancelled, still in the paid period' => array( 'pending-cancel' );
+		yield 'ended'                               => array( 'cancelled' );
+	}
+
+	public function test_accepts_a_product_that_is_not_an_alternative_to_the_plan() {
+		$this->subscribe_to( $this->basic );
+
+		$this->assertSame( 0, $this->errors_with_in_the_cart( $this->plans->plan( false ) ) );
+	}
+
+	public function test_accepts_another_plan_when_the_current_one_is_unrestricted() {
+		$unrestricted = $this->plans->plan( false );
+		$this->plans->group( array( $unrestricted, $this->professional ) );
+		$this->subscribe_to( $unrestricted );
+
+		$this->assertSame( 0, $this->errors_with_in_the_cart( $this->professional ) );
+	}
+
+	public function test_accepts_any_plan_when_switching_is_disabled() {
+		update_option( 'woocommerce_subscriptions_allow_switching', 'no' );
+		$this->subscribe_to( $this->basic );
+
+		$this->assertSame( 0, $this->errors_with_in_the_cart( $this->enterprise ) );
+	}
 }
