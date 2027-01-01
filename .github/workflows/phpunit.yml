@@ -16,7 +16,7 @@ jobs:
     outputs:
       versions: ${{ steps.php-matrix.outputs.versions }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: typisttech/php-matrix-action@v3
         id: php-matrix
@@ -48,7 +48,7 @@ jobs:
       WP_TESTS_DB_USER: root
       WP_TESTS_DB_PASSWORD: root
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: shivammathur/setup-php@v2
         with:
@@ -57,7 +57,7 @@ jobs:
           coverage: none
           tools: composer
 
-      - uses: ramsey/composer-install@v3
+      - uses: ramsey/composer-install@v4
 
       - run: composer test
 
@@ -86,7 +86,7 @@ jobs:
       WP_TESTS_DB_USER: root
       WP_TESTS_DB_PASSWORD: root
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: shivammathur/setup-php@v2
         with:
@@ -95,7 +95,7 @@ jobs:
           coverage: xdebug
           tools: composer
 
-      - uses: ramsey/composer-install@v3
+      - uses: ramsey/composer-install@v4
 
       - run: composer coverage
 
