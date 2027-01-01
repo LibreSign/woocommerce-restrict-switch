@@ -3,6 +3,7 @@
 namespace LibreSign\WooRestrictSwitch\Tests\Support;
 
 use WC_Product;
+use WC_Product_Attribute;
 use WC_Product_Grouped;
 use WC_Product_Subscription_Variation;
 use WC_Product_Variable;
@@ -14,6 +15,7 @@ final class PlanFactory {
 		$plan = new WC_Product_Variable_Subscription();
 		$plan->set_name( 'LibreSign plan' );
 		$plan->set_upsell_ids( array_map( static fn ( WC_Product $upsell ) => $upsell->get_id(), $upsells ) );
+		$plan->set_attributes( array( $this->term_length() ) );
 		$plan->save();
 
 		update_post_meta( $plan->get_id(), 'restrict_herself_upsells_switch', $restricted ? 'yes' : 'no' );
@@ -21,9 +23,19 @@ final class PlanFactory {
 		return $plan;
 	}
 
+	private function term_length() {
+		$attribute = new WC_Product_Attribute();
+		$attribute->set_name( 'term-length' );
+		$attribute->set_options( array( 'monthly' ) );
+		$attribute->set_variation( true );
+
+		return $attribute;
+	}
+
 	public function variation_of( WC_Product $plan ) {
 		$variation = new WC_Product_Subscription_Variation();
 		$variation->set_parent_id( $plan->get_id() );
+		$variation->set_attributes( array( 'term-length' => 'monthly' ) );
 		$variation->set_regular_price( '10' );
 		$variation->save();
 		WC_Product_Variable::sync( $plan->get_id() );
