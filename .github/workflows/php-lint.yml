@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: typisttech/php-matrix-action@v3
+      - uses: typisttech/php-matrix-action@v4
         id: php-matrix
 
   php-lint:
